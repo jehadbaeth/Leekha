@@ -16,6 +16,7 @@
  *    its own env(safe-area-inset-*) handling and drift from the web layout.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,11 +29,30 @@ const indexHtml = resolve(webDir, 'dist/index.html');
 // VITE_SERVER_URL=... for a staging box or a LAN dev server.
 const serverUrl = process.env.VITE_SERVER_URL ?? 'https://carl-latitudee5570.tail5b4e29.ts.net:8443';
 
+// The secret that unlocks Settings > Server in the app. Only its SHA-256 goes
+// into the bundle (see apps/web/src/serverSwitch.ts), so the token must be long
+// and random: generate one with `openssl rand -base64 32`. Unset means the
+// server is fixed to serverUrl and the Settings row is not shown at all.
+const switchToken = process.env.LEEKHA_SERVER_SWITCH_TOKEN?.trim();
+const buildEnv = { ...process.env, VITE_SERVER_URL: serverUrl };
+delete buildEnv.LEEKHA_SERVER_SWITCH_TOKEN;
+delete buildEnv.VITE_SERVER_SWITCH_TOKEN_SHA256;
+if (switchToken) {
+  if (switchToken.length < 24) {
+    console.error('[mobile] LEEKHA_SERVER_SWITCH_TOKEN is too short; its hash ships in the app, so use `openssl rand -base64 32`');
+    process.exit(1);
+  }
+  buildEnv.VITE_SERVER_SWITCH_TOKEN_SHA256 = createHash('sha256').update(switchToken).digest('hex');
+  console.log('[mobile] server switch enabled (token hash embedded)');
+} else {
+  console.log('[mobile] server switch disabled (LEEKHA_SERVER_SWITCH_TOKEN not set)');
+}
+
 console.log(`[mobile] building apps/web against ${serverUrl}`);
 execFileSync('pnpm', ['--filter', '@leekha/web', 'run', 'build'], {
   cwd: webDir,
   stdio: 'inherit',
-  env: { ...process.env, VITE_SERVER_URL: serverUrl },
+  env: buildEnv,
 });
 
 const html = readFileSync(indexHtml, 'utf8');

@@ -79,6 +79,36 @@ another backend:
 VITE_SERVER_URL=https://your-server pnpm run sync
 ```
 
+### Switching servers at runtime (token gated)
+
+Settings has a **Server** row in the native apps that lets you point an
+installed app at another backend without rebuilding. It is locked behind a
+secret token and only exists if the build was given one:
+
+```bash
+LEEKHA_SERVER_SWITCH_TOKEN="$(openssl rand -base64 32)" pnpm run sync
+```
+
+Keep that token in the password manager. The build embeds only its SHA-256
+(`apps/web/src/serverSwitch.ts`), never the token itself, and refuses tokens
+under 24 characters because the hash ships inside the APK/IPA. Without the
+variable the row is not rendered and the server is fixed to `VITE_SERVER_URL`.
+
+Behaviour:
+- The token is checked on the device, so switching still works when the
+  default server is down. Unlock lasts until the app is restarted.
+- Only `https://` addresses are accepted, and the app checks that `/api/me`
+  answers 200 or 401 (a Leekha server) before switching.
+- Switching wipes the account bearer token, the stored room seat and the
+  admin token, so credentials for one server are never sent to another. Then
+  the app reloads.
+- "Back to default" needs no token: going back to the official server is
+  always safe, and it undoes a switch someone was talked into.
+- A custom server shows as amber with "(custom)" in Settings.
+- Limitation: someone with a debugger on their own phone can write
+  `leekha.serverOverride.v1` to localStorage directly. That only affects
+  their own device.
+
 Toolchain actually used here: **JDK 21** (Capacitor 7 rejects 17 with
 `invalid source release: 21`), Android SDK 35, Capacitor 7.6.9. Capacitor 8 was
 available but needs JDK 21+/SDK 36.
@@ -132,6 +162,9 @@ a signing team must be set in Xcode before it runs on a device.
 - `scripts/build-web.mjs` hardcodes the Tailscale Funnel URL as its default. For
   a store release that bakes a homelab address into a binary that cannot be
   changed without resubmitting. Point it at a stable domain before shipping.
+  Since v0.5.0 the token-gated server switch (above) lets an installed app be
+  moved to a new address, but ordinary players will not have the token, so
+  this still matters for a public release.
 - Apple review guideline 4.2 rejects thin webview wrappers. The offline vs-bots
   play, haptics, native audio session and real icons/splash are a reasonable
   defence, but it is a genuine risk worth knowing before submission.

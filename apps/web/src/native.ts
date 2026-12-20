@@ -39,14 +39,38 @@ export function nativePlatform(): 'android' | 'ios' | 'web' {
  * a pile of silent connection errors.
  */
 export function resolveServerUrl(): string {
-  const configured = import.meta.env.VITE_SERVER_URL as string | undefined;
-  if (configured) return configured.replace(/\/+$/, '');
+  const override = loadServerOverride();
+  if (override) return override;
+  const configured = defaultServerUrl();
+  if (configured) return configured;
   if (isNative()) {
     throw new Error(
       'VITE_SERVER_URL must be set when building the native app: the webview origin is the local bundle, not the server.',
     );
   }
   return import.meta.env.DEV ? `http://${window.location.hostname}:8080` : window.location.origin;
+}
+
+/** The server baked into this build, or null if none was. */
+export function defaultServerUrl(): string | null {
+  const configured = import.meta.env.VITE_SERVER_URL as string | undefined;
+  return configured ? configured.replace(/\/+$/, '') : null;
+}
+
+/**
+ * A server chosen at runtime in Settings, replacing the built-in one. Native
+ * only, and only writable after the secret switch token is entered (see
+ * serverSwitch.ts); on web the page origin always wins.
+ */
+export const SERVER_OVERRIDE_KEY = 'leekha.serverOverride.v1';
+
+export function loadServerOverride(): string | null {
+  if (!isNative()) return null;
+  try {
+    return localStorage.getItem(SERVER_OVERRIDE_KEY);
+  } catch {
+    return null;
+  }
 }
 
 /**

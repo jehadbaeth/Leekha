@@ -1,5 +1,17 @@
 import { pick, TRICK_PAUSE_PRESETS_MS, type Settings } from './settings';
+import { useState } from 'react';
 import { BackButton } from './components/buttons';
+import { defaultServerUrl } from './native';
+import { SERVER_URL } from './net/socket';
+import {
+  normalizeServerUrl,
+  probeServer,
+  resetServer,
+  serverSwitchAvailable,
+  serverSwitchUnlocked,
+  switchServer,
+  unlockServerSwitch,
+} from './serverSwitch';
 
 function Toggle({ label, hint, value, onChange }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -17,6 +29,145 @@ function Toggle({ label, hint, value, onChange }: { label: string; hint?: string
         <span className="w-5 h-5 rounded-full bg-white" />
       </span>
     </button>
+  );
+}
+
+/**
+ * Native-only "which backend" row. Locked until the switch token is entered
+ * (serverSwitch.ts); resetting to the built-in server is always allowed.
+ * Not rendered at all on web, or in a native build made without a token.
+ */
+function ServerSection({ t }: { t: (en: string, ar: string) => string }) {
+  const [stage, setStage] = useState<'idle' | 'token' | 'url'>(serverSwitchUnlocked() ? 'url' : 'idle');
+  const [token, setToken] = useState('');
+  const [url, setUrl] = useState(SERVER_URL);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const builtIn = defaultServerUrl();
+  const custom = builtIn !== null && SERVER_URL !== builtIn;
+
+  const submitToken = async () => {
+    setBusy(true);
+    setError(null);
+    const ok = await unlockServerSwitch(token);
+    setBusy(false);
+    setToken('');
+    if (ok) setStage('url');
+    else setError(t('Wrong token.', 'رمز خاطئ.'));
+  };
+
+  const submitUrl = async () => {
+    const normalized = normalizeServerUrl(url);
+    if (!normalized) {
+      setError(t('Enter a full https:// address.', 'أدخل عنواناً كاملاً يبدأ بـ https://'));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const reachable = await probeServer(normalized);
+    setBusy(false);
+    if (!reachable) {
+      setError(t('No Leekha server answered at that address.', 'لا يوجد خادم ليخة يستجيب على هذا العنوان.'));
+      return;
+    }
+    switchServer(normalized);
+  };
+
+  const input = 'w-full bg-emerald-900 border border-emerald-700 rounded-lg px-3 py-2 text-sm text-white';
+  const primary = 'px-3.5 py-1.5 rounded-full text-sm font-medium bg-amber-400 text-emerald-950 disabled:opacity-50';
+  const secondary = 'px-3.5 py-1.5 rounded-full text-sm font-medium bg-emerald-800 text-emerald-100';
+
+  return (
+    <div className="py-2.5 border-b border-emerald-800">
+      <span className="block text-sm text-white">{t('Server', 'الخادم')}</span>
+      <span className={`block text-xs mt-0.5 break-all ${custom ? 'text-amber-300' : 'text-emerald-300'}`}>
+        {SERVER_URL}
+        {custom && ` (${t('custom', 'مخصص')})`}
+      </span>
+
+      {stage === 'idle' && (
+        <div className="flex flex-wrap gap-2 mt-2">
+          <button className={secondary} onClick={() => setStage('token')}>
+            {t('Change server', 'تغيير الخادم')}
+          </button>
+          {custom && (
+            <button className={secondary} onClick={resetServer}>
+              {t('Back to default', 'العودة للافتراضي')}
+            </button>
+          )}
+        </div>
+      )}
+
+      {stage === 'token' && (
+        <form
+          className="mt-2 space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitToken();
+          }}
+        >
+          <input
+            className={input}
+            type="password"
+            autoComplete="off"
+            autoCapitalize="off"
+            placeholder={t('Secret token', 'الرمز السري')}
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+          />
+          <div className="flex gap-2">
+            <button type="submit" className={primary} disabled={busy || !token}>
+              {t('Unlock', 'فتح')}
+            </button>
+            <button type="button" className={secondary} onClick={() => { setStage('idle'); setError(null); }}>
+              {t('Cancel', 'إلغاء')}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {stage === 'url' && (
+        <form
+          className="mt-2 space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitUrl();
+          }}
+        >
+          <input
+            className={input}
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            autoCapitalize="off"
+            dir="ltr"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+          />
+          <span className="block text-xs text-emerald-300">
+            {t(
+              'Switching signs you out and leaves any room you are in.',
+              'التبديل يسجل خروجك ويغادر أي غرفة أنت فيها.',
+            )}
+          </span>
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className={primary} disabled={busy}>
+              {busy ? t('Checking…', 'جارٍ التحقق…') : t('Connect', 'اتصال')}
+            </button>
+            {custom && (
+              <button type="button" className={secondary} onClick={resetServer}>
+                {t('Back to default', 'العودة للافتراضي')}
+              </button>
+            )}
+            <button type="button" className={secondary} onClick={() => { setStage('idle'); setError(null); }}>
+              {t('Cancel', 'إلغاء')}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {error && <span className="block text-xs text-rose-300 mt-2">{error}</span>}
+    </div>
   );
 }
 
@@ -135,6 +286,8 @@ export function SettingsScreen({
             ))}
           </select>
         </div>
+
+        {serverSwitchAvailable() && <ServerSection t={t} />}
       </div>
     </div>
   );
